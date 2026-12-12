@@ -785,7 +785,7 @@ fn is_default_preview_height(h: &f32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub game_mode: bool,
+    pub pause_animated_wallpaper: bool,
     pub theme: ThemePref,
     /// UI language (`system` follows the Windows UI language).
     pub language: Lang,
@@ -1716,7 +1716,7 @@ impl SidebarRecyclePlace {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            game_mode: false,
+            pause_animated_wallpaper: false,
             theme: ThemePref::System,
             language: Lang::System,
             default_view: DefaultView::Adaptive,

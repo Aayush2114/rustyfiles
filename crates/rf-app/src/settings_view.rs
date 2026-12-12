@@ -3132,9 +3132,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push((ag(AppearanceGroup::Window), card(
     p,
     L::Gamepad2,
-    "Game Mode",
-    Some("Automatically pause animated wallpapers while gaming"),
-    sw("game-mode", p, s.game_mode, |s, v| s.game_mode = v),
+    "Pause Animated Wallpaper",
+Some("Disable animated GIF wallpapers while keeping your wallpaper visible"),
+    sw(
+    "pause-animated-wallpaper",
+    p,
+    s.pause_animated_wallpaper,
+    |s, v| s.pause_animated_wallpaper = v,
+            ),
     )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,

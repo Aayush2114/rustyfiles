@@ -7772,7 +7772,7 @@ impl Workspace {
             // Pause GIF animation when Game Mode is enabled
             // and another application is fullscreen.
             // Manually pause GIF animation when Game Mode is enabled.
-            let game_mode = cx.global::<crate::settings::Settings>().game_mode;
+            let game_mode = cx.global::<crate::settings::Settings>().pause_animated_wallpaper;
             if game_mode {
                 return std::time::Duration::from_millis(1000);
             }
