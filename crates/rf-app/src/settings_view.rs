@@ -3129,6 +3129,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("statusbar-media-duration", p, s.statusbar_media_duration, |s, v| s.statusbar_media_duration = v),
     )));
     v.push((ag(AppearanceGroup::Preview), card(p, L::PanelRight, t!("Önizleme paneli"), Some("Alt+P"), sw("preview", p, s.preview_open, |s, v| s.preview_open = v))));
+    v.push((ag(AppearanceGroup::Window), card(
+    p,
+    L::Gamepad2,
+    "Game Mode",
+    Some("Automatically pause animated wallpapers while gaming"),
+    sw("game-mode", p, s.game_mode, |s, v| s.game_mode = v),
+    )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
         L::PanelBottom,

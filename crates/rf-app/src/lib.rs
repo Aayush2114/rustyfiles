@@ -4,6 +4,8 @@ mod actions;
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
+mod gif_wallpaper;
+mod power_status;
 mod convert_audio;
 mod convert_cli;
 mod convert_defaults;

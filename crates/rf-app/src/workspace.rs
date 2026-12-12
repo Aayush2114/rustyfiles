@@ -171,6 +171,17 @@ pub struct Workspace {
     search_everywhere: bool,
     /// (dark, system appearance) last pushed to the window frame (see render).
     frame_dark: Option<(bool, WindowAppearance)>,
+    /// Cached frames for the animated background.
+    gif_frames: Vec<std::sync::Arc<RenderImage>>,
+    /// Current animation frame.
+    gif_frame_index: usize,
+    /// Duration of each GIF frame.
+    gif_delays: Vec<std::time::Duration>,
+    /// Path of the currently loaded GIF.
+    gif_loaded_path: Option<PathBuf>,
+    /// Keeps the animation timer alive.
+    _gif_task: Option<Task<()>>,
+    _gif_load_task: Option<Task<()>>,
     /// Background material last applied to the window.
     applied_backdrop: Option<crate::settings::BackdropPref>,
     /// The backdrop setting last seen: a change of it lets Glass try again after a failure.
@@ -1314,6 +1325,29 @@ impl Workspace {
                 }
             }
             this.sidebar_open = s.sidebar_open;
+            // Load animated GIF wallpapers in the background.
+            let wallpaper_path = s.background_image.clone();
+            if let Some(path) = wallpaper_path {
+            let is_gif = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
+            if is_gif && this.gif_loaded_path.as_ref() != Some(&path) {
+                this.load_gif_background(path, cx);
+            } else if !is_gif {
+                this._gif_load_task = None;
+                this.gif_frames.clear();
+                this.gif_delays.clear();
+                this.gif_loaded_path = None;
+                this.gif_frame_index = 0;
+            }
+        } else {
+            // Wallpaper removed completely.
+            this._gif_load_task = None;
+            this.gif_frames.clear();
+            this.gif_delays.clear();
+            this.gif_loaded_path = None;
+            this.gif_frame_index = 0;
+        }
             cx.notify();
         })
         .detach();
@@ -1396,6 +1430,12 @@ impl Workspace {
             search_mode: false,
             search_everywhere: false,
             frame_dark: None,
+            gif_frames: Vec::new(),
+            gif_frame_index: 0,
+            gif_delays: Vec::new(),
+            gif_loaded_path: None,
+            _gif_task: None,
+            _gif_load_task: None,
             applied_backdrop: None,
             backdrop_pref_seen: None,
             glass_hwnd: 0,
@@ -1468,6 +1508,20 @@ impl Workspace {
             _palette_sub: None,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
         };
+        // Load the saved GIF wallpaper when RustyFiles starts.
+        if let Some(path) = cx
+            .global::<crate::settings::Settings>()
+            .background_image
+            .clone()
+        {
+            let is_gif = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
+            if is_gif {
+                this.load_gif_background(path, cx);
+            }
+        }
+        this.start_gif_animation(cx);
         let (start, extra_tab) = match start {
             WindowStart::Default => (None, None),
             WindowStart::At(loc) => (Some(loc), None),
@@ -7645,11 +7699,9 @@ fn keep_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
 }
-
 /// How near the top or bottom edge of the sidebar's list a drag starts scrolling it, and how far a step goes (one every 16 ms).
 const EDGE_ZONE: f32 = 36.0;
 const EDGE_STEP: f32 = 12.0;
-
 /// Which way the sidebar's list scrolls for a drag at `y`: -1 up, 1 down, 0 not at all (outside the list, or away from its edges).
 fn drag_edge(inside: bool, top: f32, bottom: f32, y: f32) -> i8 {
     if !inside {
@@ -7662,10 +7714,88 @@ fn drag_edge(inside: bool, top: f32, bottom: f32, y: f32) -> i8 {
         0
     }
 }
-
 impl Workspace {
     /// A file drag is at an edge of the sidebar's list (`dir`: -1 top, 1 bottom) or has left it (0). While it rests there the list
     /// scrolls a step every 16 ms: the pointer need not move, as in Explorer. It ends when the drag does.
+    fn load_gif_background(
+    &mut self,
+    path: PathBuf,
+    cx: &mut Context<Self>,
+    ) {
+    // Cancel any previous wallpaper-loading task.
+    self._gif_load_task = None;
+    self.gif_loaded_path = Some(path.clone());
+    self.gif_frames.clear();
+    self.gif_delays.clear();
+    self.gif_frame_index = 0;
+    let path_for_check = path.clone();
+    let work = cx.background_spawn(async move {
+        crate::gif_wallpaper::GifWallpaper::load(&path)
+    });
+    self._gif_load_task = Some(cx.spawn(async move |this, cx| {
+        let result = work.await;
+        let _ = this.update(cx, |ws, cx| {
+            // Ignore results from an outdated wallpaper selection.
+            if ws.gif_loaded_path.as_ref() != Some(&path_for_check) {
+                return;
+            }
+            match result {
+                    Ok(gif) => {
+                    eprintln!("GIF LOADED: {} frames", gif.frames.len());
+                    ws.gif_frames = gif.frames;
+                    ws.gif_delays = gif.delays;
+                    ws.gif_frame_index = 0;
+                }
+                Err(err) => {
+                    eprintln!("GIF wallpaper error: {err}");
+                }
+            }
+            cx.notify();
+        });
+    }));
+}
+    fn start_gif_animation(&mut self, cx: &mut Context<Self>) {
+    if self._gif_task.is_some() {
+        return;
+    }
+
+    self._gif_task = Some(cx.spawn(async move |this, cx| {
+        let mut delay = std::time::Duration::from_millis(250);
+        loop {
+            cx.background_executor().timer(delay).await;
+            let result = this.update(cx, |ws, cx| {
+            // Pause GIF animation when the laptop is unplugged.
+            if crate::power_status::is_on_battery() {
+                return std::time::Duration::from_millis(1000);
+            }
+
+            // Pause GIF animation when Game Mode is enabled
+            // and another application is fullscreen.
+            // Manually pause GIF animation when Game Mode is enabled.
+            let game_mode = cx.global::<crate::settings::Settings>().game_mode;
+            if game_mode {
+                return std::time::Duration::from_millis(1000);
+            }
+            if ws.gif_frames.len() < 2 {
+                return std::time::Duration::from_millis(250);
+            }
+                ws.gif_frame_index =
+                    (ws.gif_frame_index + 1) % ws.gif_frames.len();
+                cx.notify();
+                ws.gif_delays
+                    .get(ws.gif_frame_index)
+                    .copied()
+                    .unwrap_or(std::time::Duration::from_millis(50))
+                    .max(std::time::Duration::from_millis(34))
+            });
+
+            match result {
+                Ok(next_delay) => delay = next_delay,
+                Err(_) => break,
+            }
+        }
+    }));
+}
     fn sidebar_drag_edge(&mut self, dir: i8, cx: &mut Context<Self>) {
         let was = std::mem::replace(&mut self.sidebar_edge, dir);
         if dir == 0 || was != 0 {
@@ -8155,17 +8285,57 @@ impl Render for Workspace {
             h.a = if p.dark { 0.22 } else { 0.16 };
             backdrop_layers.push(div().absolute().inset_0().bg(h).into_any_element());
         }
-        if let Some(path) = bg_image {
-            backdrop_layers.push(
-                img(path)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .opacity(bg_opacity.clamp(0.05, 0.6))
-                    .into_any_element(),
-            );
-        }
+        
+        
+    if let Some(path) = bg_image {
+    let wallpaper = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+    {
+        self.gif_frames
+            .get(self.gif_frame_index)
+            .cloned()
+    } else {
+    // Cancel any unfinished GIF loading.
+    self._gif_load_task = None;
+    self.gif_frames.clear();
+    self.gif_delays.clear();
+    self.gif_loaded_path = None;
+    self.gif_frame_index = 0;
+    None
+    };
+
+    let image_element = if let Some(frame) = wallpaper {
+        img(frame)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .opacity(bg_opacity.clamp(0.05, 0.6))
+            .into_any_element()
+        }  else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+        {
+            // GIF is still loading; display an empty layer.
+            div()
+                .absolute()
+                .inset_0()
+                .into_any_element()
+        } else {
+            // Normal static wallpaper.
+            img(path)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .opacity(bg_opacity.clamp(0.05, 0.6))
+                .into_any_element()
+        };
+
+        backdrop_layers.push(image_element);
+    }
+
         let frame_key = (p.dark, window.appearance());
         if self.frame_dark != Some(frame_key) {
             self.frame_dark = Some(frame_key);
